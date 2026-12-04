@@ -75,8 +75,35 @@ async function sesionValida(sess: any): Promise<string | null> {
     ["sign"],
   );
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${dueno}.${exp}`));
-  return igual(toHex(mac), sig) ? dueno : null;
+  if (!igual(toHex(mac), sig)) return null;
+  // La firma prueba que la cookie es nuestra, NO que la persona siga aca.
+  return (await sigueActivo(dueno)) ? dueno : null;
 }
+
+/**
+ * (04/12/2026) Pedido de Matias: dar de baja a alguien tiene que cerrarle las
+ * sesiones EN ESE MOMENTO, no cuando venza la cookie 7 dias despues.
+ *
+ * Si la consulta FALLA (base caida, red) se deja pasar a proposito: las dos
+ * equivocaciones no cuestan lo mismo. Dejar entrar unos minutos a alguien que
+ * se fue es molesto; cerrarle la sesion a todo el concesionario porque se cayo
+ * la base es un paro general. Solo un "no esta activo" claro cierra la sesion.
+ */
+async function sigueActivo(usuario: string): Promise<boolean> {
+  try {
+    const r = await fetch(
+      `${SUPABASE_URL}/rest/v1/tasador_usuarios?usuario=eq.${encodeURIComponent(usuario)}` +
+        `&activo=eq.true&select=usuario&limit=1`,
+      { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } },
+    );
+    if (!r.ok) return true;
+    const rows = await r.json().catch(() => null);
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
 
 async function rest(path: string, init?: RequestInit) {
   return await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
