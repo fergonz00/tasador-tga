@@ -40,6 +40,9 @@ const CUENTAS = [
   // Sumada el 26-nov-2026 (auditoria de gasto): la WABA de planes-tga quedaba sin
   // vigilar. Normal a esa fecha: centavos por dia (US$0,62 en todo noviembre).
   { id: "2711436596021234", nombre: "Tito Gonzalez | Planes de Ahorro", tope: 5, moneda: "US$" },
+  // Sumada el 4-dic-2026 al abrir la linea Galicia (IA de ventas de Fer, +54 9 11 3834-1656).
+  // Solo contesta dentro de la ventana de 24 h (conversaciones de servicio, gratis): lo normal es $0.
+  { id: "1454984229595509", nombre: "Linea Galicia (IA de Fer)", tope: 5, moneda: "US$" },
 ];
 
 const PISO = 40;          // una plantilla puede mandar hasta esto por dia sin que se mire
