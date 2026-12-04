@@ -23,7 +23,7 @@
 const GH_USER = Deno.env.get("GH_USUARIO") ?? "fergonz00";
 
 const PERMITIDOS: Record<string, string[]> = {
-  "mail-tga": ["correo.yml", "quejas.yml", "calidad.yml", "resenas.yml"],
+  "mail-tga": ["correo.yml", "quejas.yml", "calidad.yml", "resenas.yml", "explorar-vwfs.yml"],
 };
 
 Deno.serve(async (req: Request) => {
