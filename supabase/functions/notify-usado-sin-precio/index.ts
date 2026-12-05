@@ -23,9 +23,9 @@
 //   - wjfgl `tasaciones` (por patente): km real y color cuando Oversoft no los
 //     trae.
 //
-// OJO: el corte es el precio de OVERSOFT, no el override de `portal_usados`.
-// Es a proposito: el pedido es que el precio quede cargado en el sistema, que
-// es de donde lo toman la administracion y el resto de los circuitos.
+// Corte: alcanza con que haya precio en Oversoft O en el portal
+// (`portal_usados.precio_venta` > 0). Fer, 5-12-2026: si ya le puso precio en
+// el portal/Baratito no tiene que avisar aunque Oversoft siga en 0.
 //
 // A quien le llega: solo `fngonzalez` (Fer), via tasador_usuarios (respeta
 // activo / notificaciones_wa). Se puede cambiar sin tocar codigo con el env
@@ -172,10 +172,11 @@ async function procesar(env: Env, opts: { dry: boolean; forzar: boolean; desde: 
   const ids = sinPrecio.map((u) => u.usadoid);
   const listaIds = ids.join(",");
 
-  // 3) Ocultas / marcadas vendido: no se van a publicar, no hace falta precio.
-  const portal = await sb(env, `portal_usados?usadoid=in.(${listaIds})&select=usadoid,oculto,vendido`);
+  // 3) Ocultas / vendidas (no se publican) o con precio ya cargado en el portal.
+  const portal = await sb(env, `portal_usados?usadoid=in.(${listaIds})&select=usadoid,oculto,vendido,precio_venta`);
   const fuera = new Set<number>(
-    portal.filter((p: { oculto: boolean; vendido: boolean }) => p.oculto === true || p.vendido === true)
+    portal.filter((p: { oculto: boolean; vendido: boolean; precio_venta: number | null }) =>
+      p.oculto === true || p.vendido === true || Number(p.precio_venta) > 0)
       .map((p: { usadoid: number }) => Number(p.usadoid)),
   );
 

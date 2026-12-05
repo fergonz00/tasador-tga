@@ -547,7 +547,7 @@ A las **11 de la mañana**, de **lunes a sábado**, le llega un WhatsApp **solo 
 
 Es el hermano de `notify-usado-fisico` (aquel pide las fotos, este pide el precio): mismo universo de unidades, misma cadencia, distinto corte y distinto destinatario. Va una hora más tarde a propósito, para que los dos avisos no lleguen apilados por la misma unidad.
 
-**El corte es el precio de OVERSOFT (`usados.preciodeventa` > 0), no el override de `portal_usados`.** Es a propósito: el pedido es que el precio quede cargado **en el sistema**, que es de donde lo toman la administración y el resto de los circuitos. Cargarlo solo en Baratito no apaga el aviso.
+**El corte es: precio en Oversoft (`usados.preciodeventa` > 0) O en el portal (`portal_usados.precio_venta` > 0).** Hasta el 05/12/2026 era solo Oversoft; Fer lo cambió cuando le saltó el aviso por el Cactus y la Amarok AG753KN que ya tenían precio en el portal: *"tienen que estar ok en todos lados porque ya les puse precio en todos los demás lados"*. Cargarlo en Baratito ya apaga el aviso.
 
 **Se repite todos los días hasta que el precio esté** (decisión de Fer, mismo criterio que las fotos). Domingo no manda. El mensaje dice "hace N días", así que el recordatorio escala solo sin contar avisos.
 
