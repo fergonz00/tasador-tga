@@ -874,3 +874,14 @@ Repite cada 6 h mientras siga caído y manda un único "volvió a andar". **Entr
 Pedir `limit=5000` a la réplica Oversoft **devuelve 1.000 filas y parece una respuesta completa**: medido contra `detcash` con `origen=VTOKM` desde 2024, `limit=5000` devolvió **1.000** cuando el total real paginando era **4.939**.
 
 `notify-pv-fecha-no-habil` confiaba en ese `limit=5000` en todas sus lecturas. Con la ventana default de 60 días no se llega al tope (~300 renglones), pero con `?dias=200` sí (986) y con más se comía renglones **en silencio**. Ahora **`ov()` y `sb()` paginan de a 1.000** en vez de confiar en el `limit`; `sb()` sólo pagina los GET, las escrituras van derecho. Importaba también para `pv_fechas_alertas`, que crece ~80 filas por mes: en un año la lectura habría empezado a perder alertas viejas y a re-crearlas como nuevas.
+
+## Vigía del mail masivo (`control-envialosimple`) — 09/12/2026
+
+Pedido de Fer: *"cuando no tenga creditos o no se envie necesito q me avises x mail a mi y a matias y x cel a los dos"* · *"menos de 500 avisa"*. Nace porque la cuenta prepaga de EnvíaloSimple (`mkt@titovw.com.ar`) quedó en 0 envíos el 4/12 a mitad de la campaña de service (747 sin salir) y nadie se enteró.
+
+- **pg_cron jobid 51 `control-envialosimple`**, `17 * * * *`. Deployar con `--no-verify-jwt`.
+- Lee `administrator/profile` (saldo) y `campaign/getAll` (campañas `Paused` arrancadas en los últimos 30 días). Secret `ENVIALOSIMPLE_API_KEY`.
+- Avisa `sin_envios` (0), `pocos_envios` (< 500), `pausada|<id>` y `lectura` (no pudo leer la cuenta). WhatsApp vía `notify-ml-excepciones` tipo `resultado` a `fngonzalez,mlubrano`; mail por Gmail SMTP a los `email` de `tasador_usuarios`.
+- Lo nuevo sale al toque, lo que sigue igual cada 24 h, de noche (23-8 AR) no manda. Estado en `envialosimple_vigia`; lo que se resuelve se borra solo.
+- ⚠️ **El mail NO sale todavía**: `GMAIL_USER`/`GMAIL_APP_PASSWORD` de los secrets de Supabase dan `535 BadCredentials` (también afecta a `send-tasacion-email`). Falta definir desde qué casilla se mandan los avisos.
+- Probar: `?dry=1` · `?solo=<E164>` (WA a ese número, mail solo a Fer, sin sellar) · `?simular=1` · `?forzar=1`.
