@@ -35,6 +35,11 @@ import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
 const API = "https://api.esmsv.com/v1/";
 const MINIMO = 500;
 const DIAS_CAMPANIAS = 30;
+// Campanias pausadas A PROPOSITO, que no hay que reanudar nunca. 290 = mailing
+// corporativo dic-26: salio entero y un segundo envio duplicado se freno sin
+// saldo (9-12-2026); reanudarla le mandaria el mail de nuevo a 132 empresas.
+// Se deja (no se borra) para no perder sus estadisticas de apertura y clics.
+const IGNORAR = new Set([290]);
 const REAVISO_HORAS = 24;
 const DESTINATARIOS = ["fngonzalez", "mlubrano"];
 const CONTROL = "mail masivo (EnvialoSimple)";
@@ -66,7 +71,7 @@ Deno.serve(async (req: Request) => {
     const camps = (r?.data?.data ?? []) as any[];
     const corte = Date.now() - DIAS_CAMPANIAS * 86400000;
     const pausadas = camps.filter((c) =>
-      c.status === "Paused" && c.start_date && Date.parse(c.start_date.replace(" ", "T") + "-03:00") > corte
+      c.status === "Paused" && !IGNORAR.has(Number(c.id)) && c.start_date && Date.parse(c.start_date.replace(" ", "T") + "-03:00") > corte
     );
     lecturas.pausadas = pausadas.map((c) => `${c.id} ${arreglar(c.name)}`);
 
