@@ -9071,6 +9071,196 @@ async function reenviarTasacionRebotada(tasId) {
   }
 }
 
+// ============ REUTILIZAR TASACIÓN VIEJA SIN INSPECCIONAR (solo tasador físico) ============
+// Una tasación virtual vieja cuyo auto nunca se inspeccionó: en vez de cargar
+// todo de cero, el tasador la reutiliza. La Cámara (CCA) se recalcula sola con
+// la planilla de hoy y muestra "anterior → actual"; el Kavak queda editable con
+// el valor viejo; puede sumar fotos; y al confirmar se reprograma el turno de
+// inspección sobre la MISMA tasación (no se duplica).
+let __reutFotosNuevas = [];
+let __reutTas = null;
+
+async function abrirReutilizar(tasId) {
+  showLoading('Buscando la tasación...');
+  let tas = null;
+  try {
+    const r = await sbFetch(`tasaciones?id=eq.${tasId}&select=*`);
+    tas = (r && r[0]) || null;
+  } catch(e) { console.error(e); }
+  hideLoading();
+  if (!tas) { showToast('No se encontró la tasación'); return; }
+  __reutTas = tas;
+  __reutFotosNuevas = [];
+
+  // Cámara (CCA) recalculada con la planilla cargada hoy.
+  const ccaActual = calcPrecioCCA(tas.marca, tas.modelo, tas.version, tas.anio);
+  const monAnt = tas.precio_cca_moneda || 'ARS';
+  const ccaAntTxt = tas.precio_cca ? (monAnt === 'USD' ? 'USD ' : '$ ') + formatNum(Math.round(tas.precio_cca)) : '—';
+  const ccaActTxt = ccaActual ? (ccaActual.moneda === 'USD' ? 'USD ' : '$ ') + formatNum(Math.round(ccaActual.precio)) : 'sin dato en la planilla';
+  const ccaCambio = !!(ccaActual && tas.precio_cca && Math.round(ccaActual.precio) !== Math.round(tas.precio_cca));
+  const nFotos = Array.isArray(tas.fotos) ? tas.fotos.length : 0;
+
+  const existing = document.getElementById('reutModal');
+  if (existing) existing.remove();
+  const modalHTML = `
+    <div id="reutModal" class="modal-overlay" onclick="if(event.target===this)cerrarReutilizar()">
+      <div class="modal-box" style="max-width:560px">
+        <div class="modal-header">
+          <div style="flex:1; min-width:0">
+            <div style="font-size:16px; font-weight:700; color:#7C3AED">♻️ Reutilizar tasación</div>
+            <div style="font-size:12px; color:var(--vw-grey-4); margin-top:2px">${tas.marca||''} ${tas.modelo||''} ${tas.anio||''}${tas.cliente_nombre?' · '+tas.cliente_nombre:''}</div>
+          </div>
+          <button onclick="cerrarReutilizar()" style="padding:6px 10px; background:var(--vw-grey-1); border:none; border-radius:6px; font-weight:700; cursor:pointer; font-size:16px; flex-shrink:0">✕</button>
+        </div>
+        <div class="modal-body">
+          <div style="font-size:12px; color:var(--vw-grey-5); margin-bottom:14px; line-height:1.5">Se reutiliza esta misma tasación sin cargar todo de nuevo. Revisá los valores, sumá fotos si hace falta y después agendá el turno de inspección.</div>
+
+          <div style="margin-bottom:14px; padding:12px 14px; background:#F5F3FF; border-radius:8px">
+            <div style="font-size:11px; font-weight:700; color:#5B21B6; letter-spacing:0.5px; margin-bottom:6px">CÁMARA (CCA) — SE ACTUALIZA SOLA</div>
+            <div style="font-size:13px; color:var(--vw-grey-5)">Anterior: <strong style="font-family:var(--mono)">${ccaAntTxt}</strong> → Actual: <strong style="font-family:var(--mono); color:${ccaCambio?'#065F46':'var(--vw-grey-5)'}">${ccaActTxt}</strong></div>
+            ${!ccaActual ? `<div style="font-size:11px; color:#9A3412; margin-top:4px">⚠ No hay precio de este modelo en la planilla de hoy: se deja el valor anterior.</div>` : (ccaCambio ? '' : `<div style="font-size:11px; color:var(--vw-grey-4); margin-top:4px">Sin cambios respecto de la planilla anterior.</div>`)}
+          </div>
+
+          <div style="margin-bottom:14px">
+            <label style="display:block; font-size:12px; font-weight:700; color:var(--vw-grey-5); margin-bottom:6px">Kavak (editable)</label>
+            <input type="number" id="reutKavak" value="${tas.precio_kavak || ''}" placeholder="Valor Kavak" style="width:100%; padding:10px 12px; border:1px solid var(--vw-grey-2); border-radius:8px; font-size:14px; font-family:var(--mono); box-sizing:border-box">
+            <div style="font-size:11px; color:var(--vw-grey-4); margin-top:4px">Queda el valor viejo${tas.precio_kavak?' ($ '+formatNum(tas.precio_kavak)+')':''}; cargá el nuevo si cambió.</div>
+          </div>
+
+          <div style="margin-bottom:16px">
+            <label style="display:block; font-size:12px; font-weight:700; color:var(--vw-grey-5); margin-bottom:6px">Sumar fotos ${nFotos?`(ya hay ${nFotos})`:''}</label>
+            <input type="file" accept="image/*" multiple onchange="onReutFotosChange(event)" style="font-size:12px">
+            <div id="reutFotosPreview" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px"></div>
+          </div>
+
+          <div style="display:flex; gap:8px; justify-content:flex-end">
+            <button onclick="cerrarReutilizar()" style="padding:10px 16px; background:white; color:var(--vw-grey-5); border:1px solid var(--vw-grey-2); border-radius:8px; font-weight:600; font-size:13px; cursor:pointer">Cancelar</button>
+            <button onclick="confirmarReutilizar('${tas.id}')" style="padding:10px 16px; background:#7C3AED; color:white; border:none; border-radius:8px; font-weight:700; font-size:13px; cursor:pointer">Guardar y agendar inspección →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.insertAdjacentHTML('beforeend', modalHTML);
+  document.body.style.overflow = 'hidden';
+}
+
+function cerrarReutilizar() {
+  const m = document.getElementById('reutModal');
+  if (m) m.remove();
+  document.body.style.overflow = '';
+  __reutFotosNuevas.forEach(f => { try { URL.revokeObjectURL(f.previewUrl); } catch(e){} });
+  __reutFotosNuevas = [];
+  __reutTas = null;
+}
+
+function onReutFotosChange(ev) {
+  const files = Array.from(ev.target.files || []);
+  files.forEach(f => {
+    if (!f.type.startsWith('image/')) return;
+    __reutFotosNuevas.push({ file: f, previewUrl: URL.createObjectURL(f) });
+  });
+  renderReutFotosPreview();
+  ev.target.value = '';
+}
+
+function renderReutFotosPreview() {
+  const cont = document.getElementById('reutFotosPreview');
+  if (!cont) return;
+  cont.innerHTML = __reutFotosNuevas.map((f, i) => `
+    <div style="position:relative; width:80px; height:80px; border-radius:6px; overflow:hidden; border:1px solid var(--vw-grey-2)">
+      <img src="${f.previewUrl}" style="width:100%; height:100%; object-fit:cover">
+      <button onclick="quitarReutFoto(${i})" style="position:absolute; top:2px; right:2px; padding:2px 6px; background:rgba(0,0,0,0.7); color:white; border:none; border-radius:4px; font-size:11px; cursor:pointer">✕</button>
+    </div>
+  `).join('');
+}
+
+function quitarReutFoto(idx) {
+  const removed = __reutFotosNuevas.splice(idx, 1)[0];
+  if (removed) { try { URL.revokeObjectURL(removed.previewUrl); } catch(e){} }
+  renderReutFotosPreview();
+}
+
+async function confirmarReutilizar(tasId) {
+  const tas = __reutTas;
+  if (!tas || tas.id !== tasId) { showToast('Volvé a abrir la tasación, por favor'); return; }
+  const kavakRaw = document.getElementById('reutKavak').value;
+  const kavakNuevo = kavakRaw === '' ? null : (parseFloat(kavakRaw) || null);
+  const kavakAnterior = tas.precio_kavak || null;
+
+  try {
+    showLoading('Actualizando tasación...');
+
+    // Fotos nuevas: se SUMAN a las que ya había (no las reemplazan).
+    let fotosFinal = Array.isArray(tas.fotos) ? tas.fotos.slice() : [];
+    for (let i = 0; i < __reutFotosNuevas.length; i++) {
+      document.getElementById('loadingText').textContent = `Subiendo foto ${i+1} de ${__reutFotosNuevas.length}...`;
+      const f = __reutFotosNuevas[i].file;
+      const ext = (f.name.split('.').pop() || 'jpg');
+      const path = `${tasId}/foto_reutilizar_${Date.now()}_${i}.${ext}`;
+      const url = await sbUpload('tasaciones-fotos', path, f);
+      fotosFinal.push(url);
+    }
+
+    // Cámara (CCA) y Fórmula FG recalculadas con las planillas de hoy, con las
+    // MISMAS fórmulas del alta (submitTasacion). No cambia ninguna lógica: solo
+    // refresca los números contra la planilla vigente.
+    const ajusteKm = calcAjusteKm(tas.kilometros || 0, tas.anio, tas.modelo);
+    const cca = calcPrecioCCA(tas.marca, tas.modelo, tas.version, tas.anio);
+    const fg = calcFormulaFG(tas.equiv_0km_marca, tas.equiv_0km_modelo, tas.equiv_0km_version, tas.anio);
+
+    const patch = {
+      precio_kavak: kavakNuevo,
+      fotos: fotosFinal,
+      ajuste_km_porcentaje: ajusteKm,
+      // Limpiar cualquier cancelación previa: vuelve a estar viva para agendar.
+      turno_cancelado_motivo: null,
+      turno_cancelado_detalle: null,
+      turno_cancelado_at: null,
+      turno_cancelado_por: null,
+      updated_at: new Date().toISOString()
+    };
+    const ccaAnterior = tas.precio_cca || null;
+    if (cca) {
+      patch.precio_cca = cca.precio;
+      patch.precio_cca_moneda = cca.moneda;
+      patch.precio_cca_toma = cca.precio * (1 + ajusteKm/100) * 0.86;
+    }
+    if (fg) {
+      patch.precio_formula_vw = fg.precioMercado;
+      patch.precio_formula_vw_toma = fg.precioMercado * (1 + ajusteKm/100) * FG_TOMA;
+      patch.precio_vw_0km = fg.precio0km;
+    }
+
+    // Rastro "anterior → actual" para auditar, sin pisar el resto de analisis_fisico.
+    const af = (tas.analisis_fisico && typeof tas.analisis_fisico === 'object') ? tas.analisis_fisico : {};
+    patch.analisis_fisico = Object.assign({}, af, {
+      reutilizada: {
+        at: new Date().toISOString(),
+        por: currentUser.nombre,
+        cca_anterior: ccaAnterior,
+        cca_actual: cca ? cca.precio : ccaAnterior,
+        cca_moneda: cca ? cca.moneda : (tas.precio_cca_moneda || 'ARS'),
+        kavak_anterior: kavakAnterior,
+        kavak_actual: kavakNuevo
+      }
+    });
+
+    await sbFetch(`tasaciones?id=eq.${tasId}`, { method:'PATCH', body: JSON.stringify(patch) });
+    hideLoading();
+    showToast('Tasación actualizada — agendá el turno de inspección');
+    cerrarReutilizar();
+    // Refrescamos la lista (la card ya muestra los valores nuevos) y abrimos el
+    // agendador para reprogramar la inspección.
+    if (typeof loadTasadorFisicoList === 'function') await loadTasadorFisicoList();
+    abrirAgendarTurno(tasId);
+  } catch(e) {
+    hideLoading();
+    console.error(e);
+    showToast('Error al actualizar la tasación');
+  }
+}
+
 async function marcarNoApto(id) {
   const inputCom = document.getElementById(`comentario-virtual-${id}`);
   const razon = inputCom ? (inputCom.value || '').trim() : '';
@@ -9756,6 +9946,14 @@ function renderFisicoList() {
       ? `<button onclick="event.stopPropagation(); marcarNoSePresento('${t.id}')" style="padding:10px 14px; background:white; color:#991B1B; border:1px solid #991B1B; border-radius:6px; font-weight:600; font-size:12px; cursor:pointer; white-space:nowrap">🚫 No se presentó</button>`
       : '';
 
+    // Reutilizar una tasación vieja que nunca se inspeccionó: SOLO el perfil del
+    // tasador físico. En vez de cargar todo de nuevo, recalcula la Cámara (CCA)
+    // con la planilla de hoy (anterior → actual), deja editar el Kavak, suma
+    // fotos y después reprograma el turno de inspección.
+    const accionesReutilizar = (esPendienteInsp && currentMode === 'tasador_fisico')
+      ? `<button onclick="event.stopPropagation(); abrirReutilizar('${t.id}')" style="padding:8px 12px; background:white; color:#7C3AED; border:1px solid #7C3AED; border-radius:6px; font-weight:600; font-size:12px; cursor:pointer">♻️ Reutilizar y reinspeccionar</button>`
+      : '';
+
     // Flujo de stock. El botón Comprado aparece recién cuando el vendedor
     // confirmó que el usado se tomó (usado_tomado), que es el orden real:
     // primero cierra la operación, después entra la unidad.
@@ -9856,6 +10054,7 @@ function renderFisicoList() {
           </div>
         </div>
         ${accionesTurno ? `<div class="fis-acciones" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--vw-grey-2); display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end">${accionesTurno}</div>` : ''}
+        ${accionesReutilizar ? `<div class="fis-acciones" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--vw-grey-2); display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end">${accionesReutilizar}</div>` : ''}
         ${accionesExtra ? `<div class="fis-acciones" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--vw-grey-2); display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end">${accionesExtra}</div>` : ''}
         ${accionesStock ? `<div class="fis-acciones" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--vw-grey-2); display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap">${accionesStock}</div>` : ''}
       </div>
