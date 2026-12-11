@@ -9099,6 +9099,10 @@ async function abrirReutilizar(tasId) {
   const ccaActTxt = ccaActual ? (ccaActual.moneda === 'USD' ? 'USD ' : '$ ') + formatNum(Math.round(ccaActual.precio)) : 'sin dato en la planilla';
   const ccaCambio = !!(ccaActual && tas.precio_cca && Math.round(ccaActual.precio) !== Math.round(tas.precio_cca));
   const nFotos = Array.isArray(tas.fotos) ? tas.fotos.length : 0;
+  const yaAvanzada = tieneInspeccion(tas) || !!tas.precio_toma_final;
+  const avisoEstado = yaAvanzada
+    ? `<div style="margin-bottom:14px; padding:10px 12px; background:#FEF3C7; border-left:3px solid #D97706; border-radius:6px; font-size:12px; color:#78350F; line-height:1.5">Esta tasación ya estaba ${tas.precio_toma_final ? 'cerrada con precio final' : 'inspeccionada'}. Al reutilizarla vuelve a <strong>Pendiente</strong> para reinspeccionar: se conserva la inspección anterior para precargarla.</div>`
+    : '';
 
   const existing = document.getElementById('reutModal');
   if (existing) existing.remove();
@@ -9114,6 +9118,8 @@ async function abrirReutilizar(tasId) {
         </div>
         <div class="modal-body">
           <div style="font-size:12px; color:var(--vw-grey-5); margin-bottom:14px; line-height:1.5">Se reutiliza esta misma tasación sin cargar todo de nuevo. Revisá los valores, sumá fotos si hace falta y después agendá el turno de inspección.</div>
+
+          ${avisoEstado}
 
           <div style="margin-bottom:14px; padding:12px 14px; background:#F5F3FF; border-radius:8px">
             <div style="font-size:11px; font-weight:700; color:#5B21B6; letter-spacing:0.5px; margin-bottom:6px">CÁMARA (CCA) — SE ACTUALIZA SOLA</div>
@@ -9232,9 +9238,20 @@ async function confirmarReutilizar(tasId) {
       patch.precio_vw_0km = fg.precio0km;
     }
 
-    // Rastro "anterior → actual" para auditar, sin pisar el resto de analisis_fisico.
-    const af = (tas.analisis_fisico && typeof tas.analisis_fisico === 'object') ? tas.analisis_fisico : {};
-    patch.analisis_fisico = Object.assign({}, af, {
+    // Si ya estaba tasada (física o con precio final del admin) pero el usado NO
+    // se compró, se resetea igual que una reinspección: vuelve a Pendiente, se
+    // borra el precio final/sugerido y el cierre, y se conserva la inspección
+    // vieja para precargar el formulario. Las que sólo llegaron a virtual no
+    // tienen nada que resetear.
+    const yaAvanzada = tieneInspeccion(tas) || !!tas.precio_toma_final;
+    if (yaAvanzada) Object.assign(patch, _payloadReinspeccion(tas));
+
+    // Rastro "anterior → actual" para auditar, encima del analisis_fisico que haya
+    // quedado (con o sin la marca de reinspección).
+    const afBase = (patch.analisis_fisico && typeof patch.analisis_fisico === 'object')
+      ? patch.analisis_fisico
+      : ((tas.analisis_fisico && typeof tas.analisis_fisico === 'object') ? tas.analisis_fisico : {});
+    patch.analisis_fisico = Object.assign({}, afBase, {
       reutilizada: {
         at: new Date().toISOString(),
         por: currentUser.nombre,
@@ -9743,6 +9760,11 @@ function renderFisicoList() {
   //   usado_no_apto   → admin marcó NO APTO (puede haber sido antes o después del turno)
   const tieneInsp = (t) => tieneInspeccion(t);
   const _vivaParaFazzini = (t) => !t.no_avanza_motivo && !t.virtual_no_apto && !t.turno_cancelado_motivo;
+  // Nuestras tasaciones propias (no las espejadas de ArgenDreams ni ML/flash).
+  const _esPropia = (t) => (t.origen == null || t.origen === 'tga');
+  // Terminó en COMPRA del usado: entró a stock, se vendió o se tomó como parte de
+  // pago. Esas ya no se reutilizan.
+  const _compradaFinal = (t) => !!(t.ingresado_stock_at || t.vendido_at || t.usado_tomado === true);
 
   if (fisicoFiltroEstadoVal === 'stock') {
     // Lo que el tasador ya marco como comprado y todavia no se vendio. Es el
@@ -9760,6 +9782,11 @@ function renderFisicoList() {
   } else if (fisicoFiltroEstadoVal === 'usado_no_apto') {
     // No aplicamos el filtro base — el admin puede rechazar antes o después del turno.
     data = data.filter(t => !!t.virtual_no_apto);
+  } else if (fisicoFiltroEstadoVal === 'todas') {
+    // Todas las que NO terminaron en compra del usado: quedaron en virtual, final
+    // o tasado físico pero sin tomarse. Desde acá el tasador las puede ♻️ Reutilizar
+    // sin cargar todo de nuevo. No aplicamos el filtro de turno/presencial a propósito.
+    data = data.filter(t => _esPropia(t) && !_compradaFinal(t));
   } else {
     // Filtros del workflow Fazzini: solo unidades con turno o presenciales.
     data = data.filter(t => (t.precio_toma_virtual && t.turno_fecha && t.turno_hora) || t.es_presencial === true);
@@ -9842,6 +9869,8 @@ function renderFisicoList() {
       msg = 'Todavía no hay operaciones cerradas con usado tomado';
     } else if (fisicoFiltroEstadoVal === 'usado_no_apto') {
       msg = 'Por ahora no hay tasaciones marcadas como NO APTAS para toma';
+    } else if (fisicoFiltroEstadoVal === 'todas') {
+      msg = 'No hay tasaciones sin compra para reutilizar';
     } else {
       msg = 'Sin tasaciones con turno y precio virtual cargados';
     }
@@ -9860,7 +9889,7 @@ function renderFisicoList() {
     vendidos: '💰 Usados que compramos y ya vendimos, con el resultado de cada uno: <strong>venta − toma − arreglos</strong>. En verde los que dejaron plata, en rojo los que no.',
     usado_tomado: '🟢 Tasaciones donde el usado efectivamente se tomó como parte de pago. Operación cerrada con usado.',
     usado_no_apto: '❌ Tasaciones que el admin evaluó como NO APTAS para toma. El motivo está dentro de cada tarjeta.',
-    todas: 'Todas las unidades con turno y precio virtual.'
+    todas: '♻️ Todas las tasaciones que <strong>no terminaron en compra</strong> del usado (quedaron en virtual, final o tasado físico sin tomarse). Desde acá podés <strong>Reutilizar</strong> una vieja sin cargar todo de nuevo: recalcula la Cámara, deja editar el Kavak, sumás fotos y reprogramás la inspección.'
   };
   // El orden cambia segun la solapa, asi que se dice: si no, hay que deducirlo
   // mirando las fechas de las tarjetas.
@@ -9874,7 +9903,7 @@ function renderFisicoList() {
     stock:          'la que hace más que está en stock, primero',
     vendidos:       'la última venta, primero',
     usado_no_apto:  'el último descarte, primero',
-    todas:          'por fecha de turno — las que no tienen, al final'
+    todas:          'las que tienen turno primero; después las más viejas sin turno'
   };
   const ordenLbl = ordenFis[fisicoFiltroEstadoVal];
   const subtituloFisHTML = `<div style="margin:0 0 12px 0; padding:10px 14px; background:#EFF6FF; border-left:3px solid var(--vw-blue); border-radius:4px; font-size:12px; color:var(--vw-grey-5); line-height:1.5">${subtitulosFis[fisicoFiltroEstadoVal] || ''}${ordenLbl ? `<div style="margin-top:6px; font-size:11px; color:var(--vw-grey-4)">↕ Orden: ${ordenLbl} · ${data.length} ${data.length === 1 ? 'unidad' : 'unidades'}</div>` : ''}</div>`;
@@ -9946,11 +9975,13 @@ function renderFisicoList() {
       ? `<button onclick="event.stopPropagation(); marcarNoSePresento('${t.id}')" style="padding:10px 14px; background:white; color:#991B1B; border:1px solid #991B1B; border-radius:6px; font-weight:600; font-size:12px; cursor:pointer; white-space:nowrap">🚫 No se presentó</button>`
       : '';
 
-    // Reutilizar una tasación vieja que nunca se inspeccionó: SOLO el perfil del
-    // tasador físico. En vez de cargar todo de nuevo, recalcula la Cámara (CCA)
-    // con la planilla de hoy (anterior → actual), deja editar el Kavak, suma
-    // fotos y después reprograma el turno de inspección.
-    const accionesReutilizar = (esPendienteInsp && currentMode === 'tasador_fisico')
+    // Reutilizar una tasación vieja que NO terminó en compra del usado: SOLO el
+    // perfil del tasador físico y SOLO en la solapa "Todas" (que ya trae todas
+    // las que no se compraron: virtual, final o tasado físico sin tomarse). En
+    // vez de cargar todo de nuevo, recalcula la Cámara (CCA) con la planilla de
+    // hoy (anterior → actual), deja editar el Kavak, suma fotos y reprograma el
+    // turno de inspección.
+    const accionesReutilizar = (currentMode === 'tasador_fisico' && fisicoFiltroEstadoVal === 'todas' && !_compradaFinal(t))
       ? `<button onclick="event.stopPropagation(); abrirReutilizar('${t.id}')" style="padding:8px 12px; background:white; color:#7C3AED; border:1px solid #7C3AED; border-radius:6px; font-weight:600; font-size:12px; cursor:pointer">♻️ Reutilizar y reinspeccionar</button>`
       : '';
 
